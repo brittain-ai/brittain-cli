@@ -11,6 +11,7 @@ function createStyles(color) {
     dim: wrap('2', '22'),
     italic: wrap('3', '23'),
     underline: wrap('4', '24'),
+    strike: wrap('9', '29'),
     cyan: wrap('36', '39'),
     green: wrap('32', '39'),
     yellow: wrap('33', '39'),
@@ -19,15 +20,36 @@ function createStyles(color) {
   };
 }
 
-// Inline spans. Code first, so ** inside backticks is left alone.
+// Inline spans. Code is set aside first, so ** inside backticks is left
+// alone, but held as a placeholder rather than split out, so emphasis can
+// still span it: **Why not `npm run deploy`?** is one bold run.
+// CLI addition: italics, strikethrough, and links ("text (url)", or just the
+// URL when the text is the URL), which models use often and drew as raw marks.
 function renderInline(text, style) {
-  const parts = String(text).split(/(`[^`\n]+`)/g);
-  return parts.map((part) => {
-    if (/^`[^`\n]+`$/.test(part)) return style.cyan(part.slice(1, -1));
-    return part
-      .replace(/\*\*([^*\n]+)\*\*/g, (_, inner) => style.bold(inner))
-      .replace(/__([^_\n]+)__/g, (_, inner) => style.bold(inner));
-  }).join('');
+  const code = [];
+  const held = String(text).replace(/\u0000/g, '').replace(/`([^`\n]+)`/g, (_, inner) => {
+    code.push(inner);
+    return `\u0000${code.length - 1}\u0000`;
+  });
+  return emphasis(held, style).replace(/\u0000(\d+)\u0000/g, (_, index) => style.cyan(code[Number(index)]));
+}
+
+function emphasis(part, style) {
+  return part
+    .replace(/\[([^\]\n]+)\]\((\S+?)\)/g, (_, label, url) => (label === url ? style.underline(url) : `${style.underline(label)} ${style.dim(`(${url})`)}`))
+    .replace(/\*\*([^*\n]+)\*\*/g, (_, inner) => style.bold(inner))
+    .replace(/__([^_\n]+)__/g, (_, inner) => style.bold(inner))
+    .replace(/~~([^~\n]+)~~/g, (_, inner) => style.strike(inner))
+    .replace(/(^|[^\w*])\*([^*\s][^*\n]*?)\*(?!\w)/g, (_, lead, inner) => `${lead}${style.italic(inner)}`)
+    .replace(/(^|[^\w_])_([^_\s][^_\n]*?)_(?!\w)/g, (_, lead, inner) => `${lead}${style.italic(inner)}`);
+}
+
+// A table row, drawn a line at a time (rows arrive streamed, so columns are
+// not padded to a common width). The |---| separator becomes a rule.
+function renderTableRow(line, style) {
+  const cells = line.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map((cell) => cell.trim());
+  if (cells.every((cell) => /^:?-{2,}:?$/.test(cell))) return style.dim(cells.map((cell) => '─'.repeat(Math.max(3, cell.length))).join('─┼─'));
+  return cells.map((cell) => renderInline(cell, style)).join(style.dim(' │ '));
 }
 
 function createMarkdownRenderer({ color = false } = {}) {
@@ -50,13 +72,15 @@ function createMarkdownRenderer({ color = false } = {}) {
     const heading = /^(#{1,6})\s+(.*)$/.exec(line);
     if (heading) {
       const text = renderInline(heading[2], style);
-      return heading[1].length <= 2 ? style.bold(style.underline(text)) : style.bold(text);
+      if (heading[1].length === 1) return style.bold(style.magenta(text));
+      return heading[1].length === 2 ? style.bold(style.underline(text)) : style.bold(text);
     }
     const bullet = /^(\s*)[-*+]\s+(.*)$/.exec(line);
     if (bullet) return `${bullet[1]}• ${renderInline(bullet[2], style)}`;
     const numbered = /^(\s*)(\d+)[.)]\s+(.*)$/.exec(line);
     if (numbered) return `${numbered[1]}${numbered[2]}. ${renderInline(numbered[3], style)}`;
     if (/^\s*(?:---+|\*\*\*+|___+)\s*$/.test(line)) return style.dim('─'.repeat(20));
+    if (/^\s*\|.*\|\s*$/.test(line)) return renderTableRow(line, style);
     const quote = /^>\s?(.*)$/.exec(line);
     if (quote) return style.dim('│ ') + style.italic(renderInline(quote[1], style));
     return renderInline(line, style);

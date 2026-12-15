@@ -55,10 +55,11 @@ function createSlash({ runtime, ui, setupProvider }) {
     {
       name: 'help',
       usage: '/help',
-      summary: 'Everything below, nothing more',
+      summary: 'List the commands',
       run: () => {
         const width = Math.max(...table.map((entry) => entry.usage.length));
-        for (const entry of table) ui.line(`${entry.usage.padEnd(width)}  ${ui.style.dim(entry.summary)}`);
+        for (const entry of table) ui.line(`${ui.style.cyan(entry.usage.padEnd(width))}  ${ui.style.dim(entry.summary)}`);
+        ui.line(ui.style.dim('Tab completes a command · Ctrl-C stops a run · Ctrl-D exits'));
       },
     },
     {
@@ -272,16 +273,24 @@ function createSlash({ runtime, ui, setupProvider }) {
       summary: 'Tools with risky/sensitive/destructive flags',
       run: () => {
         const { tools } = commands['tools.list']();
+        const width = Math.max(...tools.map((tool) => tool.name.length));
         for (const tool of tools) {
           const flags = [tool.isRisky && 'risky', tool.isSensitive && 'sensitive', tool.isDestructive && 'destructive'].filter(Boolean);
-          ui.line(`${tool.name.padEnd(16)} ${ui.style.dim(flags.join(', '))}`.trimEnd());
+          ui.line(`${tool.name.padEnd(width)}  ${ui.style.dim(flags.join(', '))}`.trimEnd());
         }
         ui.line(ui.style.dim('Destructive commands, sensitive reads, and payments are caught per call and always ask.'));
       },
     },
+    {
+      name: 'exit',
+      usage: '/exit',
+      summary: 'Leave the session (also /quit)',
+      run: () => { ui.exit?.(); },
+    },
   ];
 
   const byName = new Map(table.map((entry) => [entry.name, entry]));
+  byName.set('quit', byName.get('exit'));
 
   async function handle(input) {
     const parsed = parseSlash(input);
