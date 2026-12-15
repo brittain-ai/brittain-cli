@@ -157,6 +157,10 @@ function createSubagentRunner(rt, { safeExecute, hardInputFor }) {
     let finalContent = '';
     let steps = 0;
     let note = '';
+    // For the trace (src/core/traces.js): the wrap-up exchange, and whether
+    // the subagent ended on an error, a timeout or the live guard.
+    let traceTail = [];
+    let failed = false;
     // Calls a human declined, or that nobody was there to approve. The caller
     // adds them to the run's count, which is what `brittain build` exits 2 on.
     const tally = { denied: 0 };
@@ -173,7 +177,7 @@ function createSubagentRunner(rt, { safeExecute, hardInputFor }) {
           note = `its context reached ${Math.round((used / contextLength) * 100)}% of the window`;
           break;
         }
-        let { content, toolCalls, stats } = await rt.stream.streamChat(model, msgs, signal, useThink, true, contextLength, tools, { toolCallRetries: 0 }, temperature);
+        let { content, thinking, toolCalls, stats } = await rt.stream.streamChat(model, msgs, signal, useThink, true, contextLength, tools, { toolCallRetries: 0 }, temperature);
         record(stats);
 
         if (!toolCalls.length) {
@@ -187,6 +191,8 @@ function createSubagentRunner(rt, { safeExecute, hardInputFor }) {
         if (content) finalContent = content;
 
         const assistantMsg = { role: 'assistant', content };
+        // Kept as the lead keeps it; transports that cannot take it back drop it.
+        if (thinking) assistantMsg.thinking = thinking;
         if (toolCalls.length) {
           assistantMsg.tool_calls = toolCalls.map((call, index) => ({ ...call, id: call.id || `sub_${step}_${index}` }));
         }
@@ -209,6 +215,7 @@ function createSubagentRunner(rt, { safeExecute, hardInputFor }) {
         finalContent = '';
       }
     } catch (err) {
+      failed = true;
       if (err.name === 'AbortError' || err.name === 'TimeoutError') {
         if (rt.run.stopRequested) throw err; // user hit STOP — unwind the whole run
         note = 'it ran out of time';
@@ -229,7 +236,9 @@ function createSubagentRunner(rt, { safeExecute, hardInputFor }) {
         const wrap = await rt.stream.streamChat(model, wrapUp, wrapSignal, useThink, true, contextLength, null, { toolCallRetries: 0 }, temperature);
         record(wrap.stats);
         finalContent = wrap.content || '';
+        traceTail = [{ role: 'user', content: WRAP_UP }, { role: 'assistant', content: finalContent, ...(wrap.thinking ? { thinking: wrap.thinking } : {}) }];
       } catch (err) {
+        failed = true;
         if (err.name === 'AbortError' && rt.run.stopRequested) throw err;
         finalContent = finalContent || '(subagent timed out before writing a report)';
       }
@@ -238,7 +247,8 @@ function createSubagentRunner(rt, { safeExecute, hardInputFor }) {
     const report = (finalContent || '(subagent finished without producing findings)').slice(0, SUBAGENT_REPORT_CAP);
     sink().emit('stream:subagent', { phase: 'done', steps, ...(note ? { note } : {}) });
     const header = `Subagent report (${steps} tool ${steps === 1 ? 'call' : 'calls'}${note ? `; stopped early: ${note}` : ''}):`;
-    return { result: `${header}\n${report}`, stats: totals, report, steps, note, role, denied: tally.denied };
+    const trace = { model, think: useThink, tools, messages: [...msgs, ...traceTail] };
+    return { result: `${header}\n${report}`, stats: totals, report, steps, note, role, denied: tally.denied, trace, failed };
   }
 
   async function runTool(name, args, { cwd, autoApprove, toolFailures, repeats, role, tally }) {

@@ -57,7 +57,7 @@ function coderWriting(file, content) {
   };
 }
 
-async function run(t, { planner = [PLAN], coder, verifier = [PASS], scout, goal = 'two text files', settings = {}, approvals = [], answers = ['Yes, build it'], interactive = true, autoApprove = true, files = {}, patch }) {
+async function run(t, { planner = [PLAN], coder, verifier = [PASS], scout, goal = 'two text files', settings = {}, approvals = [], answers = ['Yes, build it'], interactive = true, autoApprove = true, files = {}, patch, env = process.env }) {
   const seq = (turns) => (typeof turns === 'function' ? turns : (() => { let i = 0; return () => turns[Math.min(i++, turns.length - 1)]; })());
   const next = { planner: seq(planner), coder: seq(coder || (() => ({ text: 'nothing' }))), verifier: seq(verifier), scout: seq(scout || [{ text: 'empty project' }]) };
   const bodies = { planner: [], coder: [], verifier: [], scout: [] };
@@ -75,7 +75,7 @@ async function run(t, { planner = [PLAN], coder, verifier = [PASS], scout, goal 
   const cwd = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'bc-build-')));
   for (const [name, content] of Object.entries(files)) fs.writeFileSync(path.join(cwd, name), content);
   const host = createTestHost({ settings: { ...settingsFor('ollama', fake), ...settings }, approvals, answers: answers.map((a) => [a]), interactive });
-  const runtime = createRuntime({ host, overrides: { cwd } });
+  const runtime = createRuntime({ host, env, overrides: { cwd } });
   const seen = collect(runtime.events);
   if (patch) patch(runtime.rt);
   const result = await runtime.commands.build({ goal, cwd, ...(autoApprove ? { autoApprove: true } : {}) });
@@ -457,3 +457,50 @@ test('coders and verifiers think, the planner and scouts do not, and /think off 
   assert.equal(off.bodies.verifier[0].think, false);
 });
 
+
+test('with BRITTAIN_TRACE=1 every role call of a build is one trace line, tied by build_id', async (t) => {
+  const { result, host } = await run(t, {
+    files: { 'README.md': 'notes\n' },
+    scout: [{ text: 'One README, no code.' }],
+    coder: (body) => {
+      if (body.messages.some((m) => m.role === 'tool')) return { text: 'ok' };
+      return /YOUR TASK \(1 of/.test(body.messages[1].content) ? write('a.txt', 'alpha\n') : write('b.txt', 'beta\n');
+    },
+    env: { ...process.env, BRITTAIN_TRACE: '1' },
+  });
+  assert.equal(result.ok, true, result.error);
+  const dir = path.join(host.dataDir, 'traces');
+  const lines = fs.readdirSync(dir).flatMap((name) => fs.readFileSync(path.join(dir, name), 'utf8').split('\n').filter(Boolean)).map((line) => JSON.parse(line));
+  const build = lines.filter((line) => line.build_id);
+  // A coder's line waits for its verifier: the outcome is the attempt's result.
+  assert.deepEqual(build.map((line) => line.role), ['scout', 'planner', 'verifier', 'coder', 'verifier', 'coder']);
+  assert.equal(new Set(build.map((line) => line.build_id)).size, 1);
+  assert.ok(build.every((line) => line.outcome === 'pass'), JSON.stringify(build.map((line) => [line.role, line.outcome])));
+  const [scout, planner, verifier, coder] = build;
+  // Each role is recorded with the tools it was actually given.
+  assert.equal(planner.tools, null);
+  const names = (line) => line.tools.map((tool) => tool.function.name);
+  assert.ok(names(coder).includes('write_file'));
+  assert.ok(!names(coder).includes('run_subagent'));
+  assert.ok(!names(scout).includes('write_file'));
+  assert.ok(!names(verifier).includes('write_file'));
+  assert.deepEqual(coder.meta, { task_index: 1, attempt: 1, check_exit_code: 0 });
+  assert.equal(verifier.meta.verdict, 'PASS');
+  assert.deepEqual(planner.messages.map((m) => m.role), ['user', 'assistant']);
+});
+
+test('a verifier that dresses its verdict up is traced as a format fail', async (t) => {
+  const { host } = await run(t, {
+    coder: coderWriting('a.txt', 'alpha\n'),
+    verifier: [{ text: '## Review\n- PASS: fine\n**VERDICT: PASS**' }],
+    planner: [PLAN.split('## Task 2')[0]],
+    env: { ...process.env, BRITTAIN_TRACE: '1' },
+  });
+  const dir = path.join(host.dataDir, 'traces');
+  const lines = fs.readdirSync(dir).flatMap((name) => fs.readFileSync(path.join(dir, name), 'utf8').split('\n').filter(Boolean)).map((line) => JSON.parse(line));
+  const verifier = lines.find((line) => line.role === 'verifier');
+  assert.equal(verifier.outcome, 'fail');
+  assert.equal(verifier.meta.verdict, 'PASS');
+  // The task itself still passed: the trace judges the format, not the build.
+  assert.equal(lines.find((line) => line.role === 'coder').outcome, 'pass');
+});

@@ -173,19 +173,28 @@ function createStream(rt) {
 
   // `details` returns what came back beside the text, for a caller that has to
   // explain an unusable answer (compaction records why it rejected a summary).
-  async function completeText({ model, messages, signal, think, numCtx, temperature, maxTokens, usageBucket, details = false }) {
-    const result = await streamChat(
-      model,
-      messages,
-      signal,
-      think,
-      true,
-      numCtx,
-      null,
-      { toolCallRetries: 0 },
-      temperature,
-      maxTokens,
-    );
+  // `traceRole`: write the call as a trace line with that role (src/core/traces.js).
+  async function completeText({ model, messages, signal, think, numCtx, temperature, maxTokens, usageBucket, details = false, traceRole = '', traceContext = [] }) {
+    let result = null;
+    try {
+      result = await streamChat(
+        model,
+        messages,
+        signal,
+        think,
+        true,
+        numCtx,
+        null,
+        { toolCallRetries: 0 },
+        temperature,
+        maxTokens,
+      );
+    } finally {
+      if (traceRole) {
+        const reply = result ? [{ role: 'assistant', content: result.content || '', ...(result.thinking ? { thinking: result.thinking } : {}) }] : [];
+        rt.traces.record({ role: traceRole, model, think, messages: [...messages, ...reply], context: traceContext, outcome: result && result.content.trim() ? 'pass' : 'fail' });
+      }
+    }
     if (usageBucket && result.stats) rt.state.recordUsage(usageBucket, result.stats);
     if (details) return { content: result.content.trim(), thinkingChars: (result.thinking || '').length, evalTokens: result.stats?.evalTokens || 0 };
     return result.content.trim();

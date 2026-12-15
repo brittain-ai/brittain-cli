@@ -176,7 +176,8 @@ function createAgentLoop(rt) {
         emit(result);
         return { result };
       }
-      const { result, stats, denied } = await subagents.runSubagent({ task, leadModel: model, cwd, autoApprove });
+      const { result, stats, denied, trace, failed } = await subagents.runSubagent({ task, leadModel: model, cwd, autoApprove });
+      rt.traces.record({ role: 'scout', ...trace, outcome: failed ? 'fail' : 'pass' });
       emit(result);
       return { result, stats, subagentDenied: denied };
     }
@@ -211,7 +212,31 @@ function createAgentLoop(rt) {
     return { result };
   }
 
-  async function runAgentTurn({ model, cwd, autoApprove, think }) {
+  // CLI addition: one trace line per lead turn (src/core/traces.js, opt-in):
+  // the whole context the last call saw, and the tools it was offered. A turn
+  // the user stopped, or that threw, is a "fail".
+  async function runAgentTurn(options) {
+    const trace = { prompt: '', think: undefined, tools: null };
+    let outcome = 'fail';
+    try {
+      const result = await agentTurn(options, trace);
+      if (!rt.run.stopRequested) outcome = 'pass';
+      return result;
+    } finally {
+      if (rt.traces.enabled && trace.prompt) {
+        rt.traces.record({
+          role: 'lead',
+          model: options.model,
+          think: trace.think,
+          tools: trace.tools,
+          messages: [{ role: 'system', content: trace.prompt }, ...modelReadyMessages(conversation())],
+          outcome,
+        });
+      }
+    }
+  }
+
+  async function agentTurn({ model, cwd, autoApprove, think }, trace) {
     const signal = rt.run.abort.signal;
     const prompt = rt.prompts.systemPrompt(cwd, model);
     const messages = () => [{ role: 'system', content: prompt }, ...modelReadyMessages(conversation())];
@@ -220,6 +245,7 @@ function createAgentLoop(rt) {
     // For models that support thinking, always send an explicit true/false —
     // omitting the param makes Ollama think by default, ignoring the toggle.
     const useThink = await rt.models.thinkValue(model, think);
+    Object.assign(trace, { prompt, think: useThink });
     let lastContent = '';
     let emptyNudges = 0;
     // CLI addition: finish with the evidence already gathered if the model
@@ -246,6 +272,7 @@ function createAgentLoop(rt) {
     let deliberationNudges = 0;
     for (let step = 0; step < maxAgentSteps; step++) {
       const agentTools = rt.prompts.activeToolDefs();
+      trace.tools = agentTools;
       const activeToolNames = new Set(agentTools.map((definition) => definition.function.name));
       const stubbedNames = new Set(agentTools.filter((definition) => definition.function.parameters.additionalProperties === true).map((definition) => definition.function.name));
       let content, thinking, toolCalls, stats;
