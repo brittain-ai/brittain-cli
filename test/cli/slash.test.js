@@ -21,7 +21,7 @@ const { createTestHost, settingsFor } = require('../helpers/test-host');
 const PLAN_TABLE = [
   '/help', '/clear', '/provider [brittain|openai|ollama]', '/model [name]',
   '/auto on|off', '/think on|off', '/compact', '/context', '/usage', '/cost', '/ledger',
-  '/memory', '/diff', '/commit <msg>', '/build [goal]', '/undo', '/history', '/export [path]', '/tools',
+  '/memory', '/diff', '/commit <msg>', '/build [goal]', '/undo', '/history', '/export [path]', '/tools', '/exit',
 ];
 
 function gitRepo() {
@@ -83,7 +83,17 @@ test('/help lists exactly the table, in order', async (t) => {
   const s = await setup(t);
   assert.deepEqual(s.slash.table.map((entry) => entry.usage), PLAN_TABLE);
   const out = await s.run('/help');
-  assert.deepEqual(out.split('\n').map((line) => line.split(/\s{2,}/)[0]), PLAN_TABLE);
+  // The last line is the key hint, not a command.
+  assert.deepEqual(out.split('\n').slice(0, -1).map((line) => line.split(/\s{2,}/)[0]), PLAN_TABLE);
+});
+
+test('/exit and /quit leave the session', async (t) => {
+  const s = await setup(t);
+  let exits = 0;
+  s.ui.exit = () => { exits += 1; };
+  await s.run('/exit');
+  await s.run('/quit');
+  assert.equal(exits, 2);
 });
 
 test('/build passes the goal on, or an empty goal to resume the plan', async (t) => {

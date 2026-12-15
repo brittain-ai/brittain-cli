@@ -11,15 +11,27 @@
 //           reasoning is reported only as its one-line summary. Deterministic,
 //           which is what the snapshot tests rely on.
 //
-// Tool traffic reuses the transcript formatters from run-sink.js, so the REPL
-// reads like the transcript a file target writes.
+// Tool calls and results are drawn by tool-lines.js: the tool and its main
+// argument, then one short result line under it. Subagent steps reuse the
+// transcript formatters from run-sink.js.
+//
+// CLI addition: in live mode a spinner fills the silence while the model or a
+// tool is working, so a slow local model no longer looks frozen.
 
 const { TRANSCRIPT_CHANNELS } = require('../lib/run-sink');
 const { createMarkdownRenderer, createStyles } = require('./markdown');
+const { formatCall, formatResult } = require('./tool-lines');
 
 const ESC = '\x1b[';
+const SPINNER_FRAMES = '⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏';
+const SPINNER_MS = 80;
 
-function createRenderer({ out, color = false, live = false, columns = () => 80 } = {}) {
+function formatSeconds(seconds) {
+  if (seconds < 60) return `${seconds.toFixed(seconds < 10 ? 1 : 0)}s`;
+  return `${Math.floor(seconds / 60)}m ${Math.round(seconds % 60)}s`;
+}
+
+function createRenderer({ out, color = false, live = false, columns = () => 80, cwd = () => '' } = {}) {
   const style = createStyles(color);
   const md = createMarkdownRenderer({ color });
   const cols = () => Math.max(20, Number(columns()) || 80);
@@ -33,8 +45,32 @@ function createRenderer({ out, color = false, live = false, columns = () => 80 }
   const turn = { tokPerSec: 0, costText: '', sessionCostText: '' };
   const status = { contextTokens: 0, contextLength: 0 };
 
+  // ---------- spinner (live only) ----------
+  let spinner = null;
+  function drawSpinner() {
+    const frame = SPINNER_FRAMES[spinner.frame % SPINNER_FRAMES.length];
+    spinner.frame += 1;
+    const elapsed = formatSeconds((Date.now() - spinner.started) / 1000);
+    out.write(`\r${ESC}K${style.cyan(frame)} ${style.dim(`${spinner.label}… ${elapsed} · Ctrl-C to stop`)}`);
+  }
+  function stopSpinner() {
+    if (!spinner) return;
+    clearInterval(spinner.timer);
+    spinner = null;
+    out.write(`\r${ESC}K`);
+  }
+  function startSpinner(label) {
+    if (!live) return;
+    if (spinner) { spinner.label = label; return; }
+    if (!atLineStart) return;
+    spinner = { label, frame: 0, started: Date.now(), timer: setInterval(() => drawSpinner(), SPINNER_MS) };
+    spinner.timer.unref?.();
+    drawSpinner();
+  }
+
   const write = (text) => {
     if (!text) return;
+    stopSpinner();
     out.write(text);
     atLineStart = text.endsWith('\n');
   };
@@ -109,6 +145,7 @@ function createRenderer({ out, color = false, live = false, columns = () => 80 }
   // End of an assistant message (or anything that interrupts it): the last
   // line has no newline yet, so render it now.
   function flush() {
+    stopSpinner();
     answerStarted = false;
     collapseThinking();
     if (partial) {
@@ -146,13 +183,26 @@ function createRenderer({ out, color = false, live = false, columns = () => 80 }
       case 'stream:message':
         flush();
         break;
-      case 'stream:toolcall':
-      case 'stream:subagent':
+      case 'stream:toolcall': {
+        flush();
+        const { name, detail } = formatCall(payload, { width: cols() });
+        line(`${style.cyan('●')} ${style.bold(name)}${detail ? ` ${style.dim(detail)}` : ''}`);
+        startSpinner(name === 'run_subagent' ? 'Subagent working' : `Running ${name}`);
+        break;
+      }
       case 'stream:toolresult': {
         flush();
-        const text = TRANSCRIPT_CHANNELS.get(channel)(payload);
-        const denied = channel === 'stream:toolresult' && payload?.denied;
-        line(denied ? style.red(text) : style.dim(text));
+        const text = formatResult(payload, { width: cols(), cwd: cwd() });
+        const failed = !payload?.denied && /^(error|failed|refused)\b/i.test(text);
+        if (payload?.denied) line(`  ${style.dim('⎿')} ${style.red(`✗ ${text}`)}`);
+        else line(`  ${style.dim('⎿')} ${failed ? style.red(text) : style.dim(text)}`);
+        startSpinner('Thinking');
+        break;
+      }
+      case 'stream:subagent': {
+        flush();
+        line(style.magenta(TRANSCRIPT_CHANNELS.get(channel)(payload)));
+        if (payload?.phase !== 'done') startSpinner('Subagent working');
         break;
       }
       case 'stream:info':
@@ -179,6 +229,7 @@ function createRenderer({ out, color = false, live = false, columns = () => 80 }
         break;
       case 'stream:done':
         flush();
+        stopSpinner();
         if (payload && !payload.ok && payload.error) line(style.red(`✗ ${payload.error}`));
         if (payload?.stopped) line(style.yellow('Stopped.'));
         break;
@@ -188,9 +239,10 @@ function createRenderer({ out, color = false, live = false, columns = () => 80 }
   }
 
   // One dim line after each turn: tokens, speed, and cost when known.
-  function endTurn({ promptTokens = 0, evalTokens = 0 } = {}) {
+  function endTurn({ promptTokens = 0, evalTokens = 0, seconds = 0 } = {}) {
     flush();
     const parts = [];
+    if (seconds) parts.push(formatSeconds(seconds));
     if (promptTokens || evalTokens) parts.push(`${promptTokens.toLocaleString()} in · ${evalTokens.toLocaleString()} out`);
     if (turn.tokPerSec) parts.push(`${turn.tokPerSec.toFixed(1)} tok/s`);
     if (turn.costText) parts.push(turn.costText);
@@ -206,6 +258,8 @@ function createRenderer({ out, color = false, live = false, columns = () => 80 }
   return {
     handle,
     flush,
+    startSpinner,
+    stopSpinner,
     endTurn,
     line,
     write,

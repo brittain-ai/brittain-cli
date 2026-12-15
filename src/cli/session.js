@@ -102,7 +102,8 @@ async function startRepl({ options, positionals, env, stdin, stdout, stderr, key
   });
 
   const style = repl.renderer.style;
-  repl.renderer.line(`${style.bold('brittain')} ${style.dim(`${pkg.version} · /help for commands · Ctrl-D to exit`)}`);
+  repl.renderer.line(`${style.cyan(style.bold('▲ brittain'))} ${style.dim(pkg.version)}`);
+  repl.renderer.line(style.dim('  /help for commands · Tab completes · Ctrl-C stops a run · Ctrl-D exits'));
   if (options.continue && rt.chatId) {
     const chat = rt.services.historyStore.load(rt.chatId);
     if (chat.ok) repl.renderer.line(style.dim(`Continuing "${chat.chat.title}" (${chat.chat.conversation.length} messages).`));

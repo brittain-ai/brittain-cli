@@ -6,7 +6,7 @@ loop, tools, safety rules, memory and compaction, without the desktop app.
 
 - Runs under the `node` you already have. Nothing to sign, nothing to
   notarize, no runtime dependencies.
-- Small. The system prompt and tool schemas come to about 2,000 tokens in
+- Small. The system prompt and tool schemas come to about 2,800 tokens in
   total (the desktop app sends about 8,700), which matters on a model
   with a 32k or 56k window.
 - Works with the Brittain API out of the box, and with any OpenAI-compatible
@@ -92,15 +92,24 @@ a name>` switches between them.
 ## In a session
 
 Type a message and press Enter. End a line with `\` to keep typing on the
-next one; a multi-line paste is sent as one message. Ctrl-C stops a run;
-pressed twice at an empty prompt it exits, as does Ctrl-D. Up-arrow recalls
-earlier input.
+next one; a multi-line paste is sent as one message. Tab completes a slash
+command. Ctrl-C stops a run; pressed twice at an empty prompt it exits, as
+does Ctrl-D or `/exit`. Up-arrow recalls earlier input.
 
-When the agent wants to change something it asks first:
+When the agent wants to change something it asks first, and shows an edit as
+a diff:
 
 ```
-Allow write_file src/app.js? [y]es / [n]o / [a]lways this session / [v]iew
+● edit_file src/app.js
+╭─ Allow edit_file src/app.js?
+│ - const retries = 1;
+│ + const retries = 3;
+╰─ [y]es / [n]o / [a]lways this session / [v]iew ›
 ```
+
+Anything other than an answer asks again; Ctrl-C denies the call and stops
+the run. `[v]iew` shows a long diff in full, or the arguments of any other
+call.
 
 `[a]lways` allows that kind of call for the rest of the session. For a
 command it covers the program only: `[a]lways` on `ls -la` allows `ls`, not
@@ -127,10 +136,12 @@ title.
 | `/memory` | What the agent has remembered, and where |
 | `/diff` | Colored `git diff` of the working tree |
 | `/commit <msg>` | Stage everything and commit |
+| `/build [goal]` | Plan, then build task by task (no goal: resume the plan) |
 | `/undo` | Restore the working tree to the checkpoint taken before the last run |
 | `/history` | List, load or delete saved chats |
 | `/export [path]` | Save the chat as Markdown |
 | `/tools` | The tools and their risk flags |
+| `/exit`, `/quit` | Leave the session |
 
 For exploration that would read many files, the agent can hand the job to a
 **subagent**: a read-only helper with its own context window that returns

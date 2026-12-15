@@ -36,10 +36,10 @@ const SCRIPT = [
 const EXPECTED = [
   '✻ Thought (30 chars)',
   'I will read it.',
-  '→ read_file(path=greet.js)',
-  "← read_file: console.log('hello');",
-  '→ write_file(path=x.js content=x)',
-  '← write_file: (call denied by user) (denied)',
+  '● read_file greet.js',
+  '  ⎿ 1 line',
+  '● write_file x.js',
+  '  ⎿ ✗ call denied by user',
   '! Tool result from "run_command" was 90,000 characters.',
   'Summary',
   '',
@@ -113,7 +113,7 @@ test('blank lines opening an answer are dropped, so the answer sits right under 
   renderer.handle('stream:toolcall', { name: 'read_file', args: { path: 'a' } });
   renderer.handle('stream:token', '\n\nSecond.');
   renderer.handle('stream:message', 'Second.');
-  assert.equal(out.text(), 'First.\n→ read_file(path=a)\nSecond.\n');
+  assert.equal(out.text(), 'First.\n● read_file a\nSecond.\n');
 });
 
 test('a failed run and a stop are reported plainly', () => {
@@ -133,4 +133,51 @@ test('the status line reports context use from conversation-scoped stats', () =>
 test('markdown renders headings, emphasis, code, lists, quotes and rules', () => {
   const md = createMarkdownRenderer({ color: false });
   assert.equal(md.render('# Title\n1) first\n* second\n> quoted\n---\nuse `a**b**`'), 'Title\n1. first\n• second\n│ quoted\n────────────────────\nuse a**b**');
+});
+
+test('markdown renders italics, strikethrough, links and table rows, and leaves 2*3*4 and snake_case alone', () => {
+  const md = createMarkdownRenderer({ color: false });
+  assert.equal(md.render('an *it* _too_ ~~old~~ 2*3*4 snake_case_name [docs](https://e.x) [https://e.x](https://e.x)'),
+    'an it too old 2*3*4 snake_case_name docs (https://e.x) https://e.x');
+  assert.equal(md.render('| a | **b** |\n|---|:--:|'), 'a │ b\n────┼─────');
+});
+
+test('bold and italics can span inline code, and markers inside code stay literal', () => {
+  const md = createMarkdownRenderer({ color: true });
+  const out = md.render('**Why not just `npm run deploy`?** and *see `x*y`*');
+  // eslint-disable-next-line no-control-regex
+  assert.equal(out.replace(/\x1b\[[0-9;]*m/g, ''), 'Why not just npm run deploy? and see x*y');
+  assert.ok(out.startsWith('\x1b[1mWhy not just \x1b[36mnpm run deploy\x1b[39m?\x1b[22m'), JSON.stringify(out));
+});
+
+test('tool results are relative to the working directory and clipped to the terminal width', () => {
+  const out = sink();
+  const renderer = createRenderer({ out, columns: () => 40, cwd: () => '/work/proj' });
+  renderer.handle('stream:toolcall', { name: 'run_command', args: { command: 'npm test' } });
+  renderer.handle('stream:toolresult', { name: 'edit_file', result: 'Edited /work/proj/src/a.js: replaced 1 occurrence(s). Syntax check: OK' });
+  const lines = out.text().split('\n');
+  assert.equal(lines[0], '● run_command $ npm test');
+  assert.match(lines[1], /^ {2}⎿ Edited src\/a\.js: replaced/);
+  assert.ok(lines[1].length <= 40 && lines[1].endsWith('…'), lines[1]);
+});
+
+test('the spinner draws only in live mode and is erased before the next output', () => {
+  const quiet = sink();
+  const buffered = createRenderer({ out: quiet });
+  buffered.startSpinner('Thinking');
+  assert.equal(quiet.text(), '');
+  const out = sink();
+  const renderer = createRenderer({ out, live: true });
+  renderer.startSpinner('Thinking');
+  assert.match(out.text(), /Thinking… 0\.0s · Ctrl-C to stop/);
+  renderer.handle('stream:token', 'Hi');
+  assert.ok(out.text().endsWith('\r\x1b[KHi'), JSON.stringify(out.text().slice(-12)));
+  renderer.stopSpinner();
+});
+
+test('endTurn reports the elapsed time when given', () => {
+  const out = sink();
+  const renderer = createRenderer({ out });
+  renderer.endTurn({ promptTokens: 10, evalTokens: 2, seconds: 75 });
+  assert.equal(out.text(), '  1m 15s · 10 in · 2 out\n');
 });

@@ -55,9 +55,9 @@ test('a message runs, an approval is answered at the prompt, and the answer is s
   await s.end();
   assert.equal(fs.readFileSync(path.join(s.cwd, 'note.txt'), 'utf8'), 'hi');
   const out = s.output();
-  assert.match(out, /^ollama\/alpha-model · .* · ctx \d+%/m);
-  assert.match(out, /Allow write_file note\.txt\? \[y\]es \/ \[n\]o \/ \[a\]lways this session \/ \[v\]iew y/);
-  assert.match(out, /→ write_file\(path=note\.txt content=hi\)/);
+  assert.match(out, /^── ollama\/alpha-model · \S+ ─+$/m);
+  assert.match(out, /╭─ Allow write_file note\.txt\?\n│ \+ hi\n╰─ \[y\]es \/ \[n\]o \/ \[a\]lways this session \/ \[v\]iew › y/);
+  assert.match(out, /● write_file note\.txt/);
   assert.match(out, /Wrote note\.txt\./);
   assert.match(out, /\d+ in · \d+ out/);
 });
@@ -70,9 +70,52 @@ test('an invariant does not offer "always", and "v" shows the arguments', async 
   await s.end();
   const out = s.output();
   assert.match(out, /DESTRUCTIVE/);
-  assert.match(out, /Allow run_command rm -rf dist\? \[y\]es \/ \[n\]o \/ \[v\]iew v/);
+  assert.match(out, /╭─ Allow run_command rm -rf dist\?  DESTRUCTIVE\n╰─ \[y\]es \/ \[n\]o \/ \[v\]iew › v/);
   assert.match(out, /"command": "rm -rf dist"/);
-  assert.match(out, /← run_command: \(destructive command denied by user\) \(denied\)/);
+  assert.match(out, /⎿ ✗ destructive command denied by user/);
+});
+
+test('an edit approval shows the change as a diff, and [v]iew shows all of it', async (t) => {
+  const longer = Array.from({ length: 30 }, (_, i) => `line ${i}`).join('\n');
+  const s = await session(t, {
+    turns: [
+      { toolCalls: [{ name: 'write_file', arguments: { path: 'a.txt', content: 'keep\nold\n' } }] },
+      { toolCalls: [{ name: 'edit_file', arguments: { path: 'a.txt', old_string: 'keep\nold', new_string: 'keep\nnew' } }] },
+      { toolCalls: [{ name: 'write_file', arguments: { path: 'b.txt', content: longer } }] },
+      { text: 'done' },
+    ],
+  });
+  s.send('go', 'y', 'y', 'v', 'n');
+  await s.end();
+  const out = s.output();
+  assert.match(out, /│ {3}keep\n│ - old\n│ \+ new/);
+  assert.match(out, /│ \+ line 15\n│ … 14 more lines · \[v\]iew shows all/);
+  assert.match(out, /│ \+ line 29/, '[v]iew shows the lines the preview left out');
+});
+
+test('a typo at an approval asks again instead of denying', async (t) => {
+  const s = await session(t, {
+    turns: [{ toolCalls: [{ name: 'write_file', arguments: { path: 'n.txt', content: 'x' } }] }, { text: 'ok' }],
+  });
+  s.send('go', 'yy', '', 'y');
+  await s.end();
+  assert.equal(fs.readFileSync(path.join(s.cwd, 'n.txt'), 'utf8'), 'x');
+  assert.equal((s.output().match(/Answer y, n, a or v\./g) || []).length, 2);
+});
+
+test('Ctrl-C at an approval denies the call and stops the run', async (t) => {
+  const s = await session(t, {
+    turns: [{ toolCalls: [{ name: 'write_file', arguments: { path: 'c.txt', content: 'x' } }] }, { text: 'carried on' }],
+  });
+  s.runtime.events.subscribe((channel) => {
+    if (channel === 'approval:request') setImmediate(() => s.repl.interrupt());
+  });
+  s.send('go');
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  await s.end();
+  assert.equal(fs.existsSync(path.join(s.cwd, 'c.txt')), false);
+  assert.match(s.output(), /Stopping…/);
+  assert.doesNotMatch(s.output(), /carried on/);
 });
 
 test('ask_user questions take a number or free text', async (t) => {
