@@ -75,11 +75,17 @@ function formatCall(payload, { width = 80 } = {}) {
   return { name, detail: clip(detail, Math.max(10, width - name.length - 4)) };
 }
 
-// Absolute paths under the working directory are shown relative to it.
+// Absolute paths under the working directory are shown relative to it. The
+// directory matches only as a whole path: /a/proj must leave /a/proj-old
+// alone. At the filesystem root there is nothing to shorten.
 function relativize(text, cwd) {
-  if (!cwd) return text;
-  const prefix = cwd.endsWith('/') ? cwd : `${cwd}/`;
-  return text.split(prefix).join('').split(cwd).join('.');
+  const dir = String(cwd || '').replace(/\/+$/, '');
+  if (!dir) return text;
+  const escaped = dir.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const start = '(?<![\\w./~-])';
+  return text
+    .replace(new RegExp(`${start}${escaped}/(?=\\S)`, 'g'), '')
+    .replace(new RegExp(`${start}${escaped}(?=[/\\s'"\`:,)]|$)`, 'g'), '.');
 }
 
 function formatResult(payload, { width = 80, cwd = '' } = {}) {
