@@ -25,18 +25,36 @@ function createStyles(color) {
 // still span it: **Why not `npm run deploy`?** is one bold run.
 // CLI addition: italics, strikethrough, and links ("text (url)", or just the
 // URL when the text is the URL), which models use often and drew as raw marks.
+// URLs are held aside the same way, so the emphasis rules never reach inside
+// one: the underscores in https://x.com/_a_/b are part of the address.
+// A URL may hold one level of parentheses, as Wikipedia's Foo_(bar) does.
+const LINK = /\[([^\]\n]+)\]\(((?:[^\s()]|\([^\s()]*\))+)\)/g;
+const BARE_URL = /\bhttps?:\/\/(?:[^\s()<>]|\([^\s()<>]*\))+(?<![.,;:!?'"])/g;
+
 function renderInline(text, style) {
   const code = [];
-  const held = String(text).replace(/\u0000/g, '').replace(/`([^`\n]+)`/g, (_, inner) => {
-    code.push(inner);
-    return `\u0000${code.length - 1}\u0000`;
-  });
-  return emphasis(held, style).replace(/\u0000(\d+)\u0000/g, (_, index) => style.cyan(code[Number(index)]));
+  const urls = [];
+  const holdUrl = (url) => {
+    urls.push(url);
+    return `\u0000U${urls.length - 1}\u0000`;
+  };
+  const held = String(text).replace(/\u0000/g, '')
+    .replace(/`([^`\n]+)`/g, (_, inner) => {
+      code.push(inner);
+      return `\u0000${code.length - 1}\u0000`;
+    })
+    .replace(LINK, (_, label, url) => (label === url ? holdUrl(url) : `[${label}](${holdUrl(url)})`))
+    .replace(BARE_URL, (url) => holdUrl(url));
+  return emphasis(held, style, urls)
+    .replace(/\u0000([UD])(\d+)\u0000/g, (_, kind, index) => (kind === 'U' ? style.underline(urls[Number(index)]) : urls[Number(index)]))
+    .replace(/\u0000(\d+)\u0000/g, (_, index) => style.cyan(code[Number(index)]));
 }
 
-function emphasis(part, style) {
+function emphasis(part, style, urls) {
   return part
-    .replace(/\[([^\]\n]+)\]\((\S+?)\)/g, (_, label, url) => (label === url ? style.underline(url) : `${style.underline(label)} ${style.dim(`(${url})`)}`))
+    // "text (url)"; a link whose text is its URL was held as the bare URL.
+    // The URL stays a placeholder (U: underlined, D: plain, inside the dim).
+    .replace(/\[([^\]\n]+)\]\(\u0000U(\d+)\u0000\)/g, (_, label, index) => `${style.underline(label)} ${style.dim(`(\u0000D${index}\u0000)`)}`)
     .replace(/\*\*([^*\n]+)\*\*/g, (_, inner) => style.bold(inner))
     .replace(/__([^_\n]+)__/g, (_, inner) => style.bold(inner))
     .replace(/~~([^~\n]+)~~/g, (_, inner) => style.strike(inner))

@@ -142,6 +142,15 @@ test('markdown renders italics, strikethrough, links and table rows, and leaves 
   assert.equal(md.render('| a | **b** |\n|---|:--:|'), 'a │ b\n────┼─────');
 });
 
+test('emphasis never reaches inside a URL, and a URL may hold parentheses', () => {
+  const md = createMarkdownRenderer({ color: false });
+  assert.equal(md.render('[docs](https://x.com/_a_/b) and https://y.com/*c*/_d_. _it_'),
+    'docs (https://x.com/_a_/b) and https://y.com/*c*/_d_. it');
+  assert.equal(md.render('[wiki](https://en.wikipedia.org/wiki/Foo_(bar)).'),
+    'wiki (https://en.wikipedia.org/wiki/Foo_(bar)).');
+  assert.equal(md.render('[https://x.com/_y_](https://x.com/_y_)'), 'https://x.com/_y_');
+});
+
 test('bold and italics can span inline code, and markers inside code stay literal', () => {
   const md = createMarkdownRenderer({ color: true });
   const out = md.render('**Why not just `npm run deploy`?** and *see `x*y`*');
