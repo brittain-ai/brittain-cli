@@ -167,6 +167,7 @@ Everything lives in `~/.brittain/` (or `$BRITTAIN_HOME`), created with mode
 | `runs/` | Session ledgers written at compaction |
 | `repl_history` | Your input history |
 | `credentials.json` | Only when no keychain is available (see below) |
+| `traces/` | Only with `BRITTAIN_TRACE=1` (see below) |
 
 API keys go in the macOS Keychain, or the Secret Service (`secret-tool`) on
 Linux. Where neither exists they go in `credentials.json` at mode `0600`, and
@@ -176,6 +177,23 @@ the CLI tells you they are unencrypted. `BRITTAIN_API_KEY` and
 If a project has `.brittain/MEMORY.md`, that project's memory lives there
 instead, in the repository. Anything shaped like a key is refused rather than
 written into it.
+
+### Training traces
+
+`BRITTAIN_TRACE=1` writes every completed model call to
+`traces/YYYY-MM-DD.jsonl` (UTC), one JSON object per line. That covers the
+lead's turns, the planner, scout, coder and verifier in `/build`, compaction
+and chat titles. The format is the one Brittain 2.5's `chat_format.py` reads.
+Each line holds the role, the model, the exact tools that role was given, the
+messages with thinking and tool calls as separate fields, and whether the call
+passed. Lines from one `/build` run share a `build_id`.
+
+Tracing is off by default because a trace holds your code, command output and
+file contents. When it is on, the results of sensitive reads such as `.env`
+are left out completely, and anything shaped like a key, Bearer token or
+`KEY=value` secret becomes `[REDACTED]`. Pattern matching can still miss a
+secret, so read a trace before you share it. A trace that cannot be written
+never stops a run.
 
 ## Safety
 

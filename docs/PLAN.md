@@ -595,6 +595,11 @@ to Ollama works with a local model.
 9. Discord bridge.
 10. PDF tools, `calculate`.
 11. Tool index / schema stubbing if the tool count grows past the budget.
+12. **Done (2026-12-14):** opt-in training traces (`BRITTAIN_TRACE=1`,
+    `src/core/traces.js`). Each completed role call becomes one JSONL line in
+    `<data dir>/traces/`, in brittain-2.5/s/chat_format.py's shape, for
+    Brittain 2.5 S fine-tuning. Off by default: a trace holds the user's code.
+    Sensitive-read results are dropped whole and key-shaped strings scrubbed.
 
 ### 10.1 `/build`: a code-driven orchestrator
 

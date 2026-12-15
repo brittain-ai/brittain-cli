@@ -7,6 +7,7 @@
 // The core never writes to stdout: everything it has to say goes through
 // rt.sink, and whoever holds the runtime subscribes to it.
 
+const path = require('path');
 const pkg = require('../../package.json');
 const { assertHost } = require('./host');
 const { loadSettings, saveSettings } = require('../lib/settings');
@@ -16,11 +17,12 @@ const { createHistoryStore } = require('../lib/history-store');
 const { createLedgerStore } = require('../lib/ledger-store');
 const { createDiffService } = require('../lib/diff-service');
 const { createToolExecutor, gitRun } = require('../lib/tools');
+const { createTraceRecorder, traceEnabled } = require('./traces');
 const { createModels } = require('./models');
 const { createState } = require('./state');
 const { createStream } = require('./stream');
 const { createPrompts } = require('./prompts');
-const { createApprovals } = require('./approvals');
+const { createApprovals, isSensitiveToolCall } = require('./approvals');
 const { createQuestions } = require('./questions');
 const { createAgentLoop } = require('./agent-loop');
 const { createChatJobs } = require('./chat-jobs');
@@ -82,6 +84,14 @@ function createRuntime({ host, env = process.env, overrides = {} } = {}) {
   rt.sink = createRunSink({ meta: () => ({ chatId: rt.chatId, runId: rt.run.id }) });
   rt.providers = createProviders({ getSettings: () => rt.config.settings(), secrets: host.secrets, env });
   rt.tools = createToolExecutor({ dataDir: host.dataDir });
+  // Opt-in (BRITTAIN_TRACE=1): see src/core/traces.js.
+  rt.traces = createTraceRecorder({
+    dir: path.join(host.dataDir, 'traces'),
+    enabled: traceEnabled(env),
+    redact: (text) => rt.providers.redact(text),
+    isSensitive: isSensitiveToolCall,
+    onError: (err) => rt.sink.info(`Could not write the trace (${err.message || err}); the run carries on without it.`),
+  });
   rt.services = {
     historyStore: createHistoryStore({ userDataDir: () => host.dataDir, runtimeMetadata: (model) => rt.models.runtimeMetadata(model) }),
     ledgerStore: createLedgerStore({ userDataDir: () => host.dataDir }),

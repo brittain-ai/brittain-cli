@@ -12,7 +12,22 @@ function fallbackChatTitle(text) {
 }
 
 function createTitles(rt) {
-  const streamChat = (...args) => rt.stream.streamChat(...args);
+  // CLI addition: each naming call is a "title" trace line (src/core/traces.js).
+  const streamChat = async (model, messages, signal, think, ...rest) => {
+    let reply = null;
+    try {
+      reply = await rt.stream.streamChat(model, messages, signal, think, ...rest);
+      return reply;
+    } finally {
+      rt.traces.record({
+        role: 'title',
+        model,
+        think,
+        messages: reply ? [...messages, { role: 'assistant', content: reply.content || '', ...(reply.thinking ? { thinking: reply.thinking } : {}) }] : messages,
+        outcome: reply && String(reply.content || '').trim() ? 'pass' : 'fail',
+      });
+    }
+  };
   const thinkValue = (...args) => rt.models.thinkValue(...args);
   const effectiveContext = (...args) => rt.models.effectiveContext(...args);
 

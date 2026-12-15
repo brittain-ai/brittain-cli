@@ -153,6 +153,8 @@ function createCompactionRunner(rt) {
             temperature: 0.2,
             maxTokens: Math.max(512, Math.floor(summaryRoom / 2)),
             usageBucket: 'main',
+            traceRole: 'compact',
+          traceContext: transcript,
           });
           partials.push(`PART ${index + 1} OF ${chunks.length}:\n${partial}`);
         }
@@ -199,6 +201,8 @@ function createCompactionRunner(rt) {
           maxTokens,
           usageBucket: 'main',
           details: true,
+          traceRole: 'compact',
+          traceContext: transcript,
         });
         summary = reply.content;
         check = validateSummary(summary, { sourceTokens, estimateTokens, minimumTokens: findingsFloor });
