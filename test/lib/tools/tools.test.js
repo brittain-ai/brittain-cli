@@ -389,3 +389,15 @@ test('browse_files labels the root by its path from the working directory, not i
   // A guessed directory gets the same listing a guessed file does.
   assert.match(await executeTool('browse_files', { path: 'proj1/src' }, cwd), /^Error: No such file: proj1\/src\. \.\/ contains: src\/\./);
 });
+
+test('run_command keeps exit codes and timeouts; a Check reads its status', async () => {
+  const { runCommandStatus } = require('../../../src/lib/tools');
+  const cwd = tempProject();
+  assert.equal(await executeTool('run_command', { command: 'echo out; echo err >&2; exit 3' }, cwd), 'out\n\n--- stderr ---\nerr\n\n(exit code 3)');
+  assert.equal(await executeTool('run_command', { command: 'true' }, cwd), '(no output)');
+  assert.deepEqual(await runCommandStatus('exit 0', cwd), { ok: true, code: 0, timedOut: false, output: '(no output)' });
+  assert.deepEqual(await runCommandStatus('echo no; exit 4', cwd), { ok: false, code: 4, timedOut: false, output: 'no\n' });
+  const slow = await runCommandStatus('sleep 5', cwd, 200);
+  assert.equal(slow.ok, false);
+  assert.equal(slow.timedOut, true);
+});
