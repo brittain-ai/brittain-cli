@@ -378,7 +378,11 @@ function createAgentLoop(rt) {
             // Written by the loop, not by a person. Marked so the transcript
             // does not later replay it as something the user said.
             meta: 'nudge',
-            content: 'You stopped without any visible output or tool call. Continue the task now: make your next tool call, or write your final summary if the task is complete.',
+            // CLI addition: the source's wording ("Continue the task now…")
+            // invented a task when there was none — after a plain "hi" a model
+            // quoted it back as the user's request and went exploring the repo.
+            // This points it back at what the user actually said.
+            content: '(Automatic note, not from the user.) Your last reply had no visible text and no tool call. Respond to the user\'s latest message now: answer it in plain text, or make a tool call only if that message needs one.',
           });
           continue;
         }
