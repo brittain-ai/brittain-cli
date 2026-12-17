@@ -112,6 +112,35 @@ function createSlash({ runtime, ui, setupProvider }) {
         ui.line(result.ok ? `Model: ${result.model}` : result.error);
       },
     },
+    // CLI addition: the subagentModel setting was only reachable through
+    // `brittain config set`; this gives it the same matching and picker as /model.
+    {
+      name: 'subagent',
+      usage: '/subagent [name|off]',
+      summary: 'Model for subagents and /build steps (off = same as /model)',
+      run: async ({ rest }) => {
+        const current = rt.config.stored().subagentModel || '';
+        const save = (value) => {
+          const result = commands['settings.set']({ key: 'subagentModel', value });
+          if (!result.ok) return ui.line(result.error);
+          ui.line(result.value
+            ? `Subagent model: ${result.value}`
+            : `Subagent model: off (subagents use the main model, ${rt.providers.resolve().model || 'none set'})`);
+        };
+        if (/^(off|none|default|reset)$/i.test(rest)) return current ? save('') : ui.line('Subagent model is already off.');
+        const listed = await commands['models.list']();
+        if (!listed.ok) return ui.line(listed.error);
+        const matches = matchModels(listed.models, rest);
+        let model = matches.length === 1 && rest ? matches[0] : null;
+        if (!model) {
+          if (!matches.length) return ui.line(`No model matches "${rest}".`);
+          if (!rest) ui.line(`Subagent model: ${current || `off (same as the main model, ${rt.providers.resolve().model || 'none set'})`}`);
+          model = await ui.pick('Subagent model (number or name, Enter to keep):', matches.map((id) => ({ label: id, value: id })), { current });
+        }
+        if (!model || model === current) return;
+        save(model);
+      },
+    },
     {
       name: 'auto',
       usage: '/auto on|off',

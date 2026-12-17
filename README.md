@@ -128,6 +128,7 @@ title.
 | `/clear` | New chat |
 | `/provider [brittain\|openai\|ollama]` | Show or switch the provider |
 | `/model [name]` | Fuzzy-match or pick a model for the active provider |
+| `/subagent [name\|off]` | Pick the model for subagents and `/build` steps; `off` uses the main model |
 | `/auto on\|off` | Trusted (edits and commands run without asking) or supervised |
 | `/think on\|off` | Model reasoning on or off |
 | `/compact` | Summarize older turns to free context |
@@ -148,8 +149,9 @@ For exploration that would read many files, the agent can hand the job to a
 only a findings report, so the file contents never fill up your conversation.
 You see its steps as `⤷` lines. It can read and search, but never edit, run
 commands or ask you anything; reading a secret like `.env` still asks you
-first. It uses the same model unless you set another:
-`brittain config set subagentModel <model>`.
+first. It uses the same model unless you pick another with `/subagent <model>`
+(or `brittain config set subagentModel <model>`); `/subagent off` goes back
+to the main model.
 
 A `BRITTAIN.md` in the project root is read into every session as
 project instructions.

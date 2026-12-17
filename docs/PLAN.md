@@ -542,6 +542,7 @@ prompt, tools, and per-message tokens.
 | ~~`/mode code\|chat`~~ | ~~Switch mode~~ (removed with chat mode) |
 | `/provider [brittain\|openai\|ollama]` | §5.1 |
 | `/model [name]` | Fuzzy match / picker for the active provider |
+| `/subagent [name\|off]` | CLI addition: the `subagentModel` setting, matched and picked like `/model`; `off` clears it |
 | `/auto on\|off` | Trusted vs supervised |
 | `/think on\|off` | Thinking for the active mode |
 | `/compact`, `/context`, `/usage`, `/cost`, `/ledger` | As source |
