@@ -401,3 +401,19 @@ test('run_command keeps exit codes and timeouts; a Check reads its status', asyn
   assert.equal(slow.ok, false);
   assert.equal(slow.timedOut, true);
 });
+
+test('browse_files names build output but does not walk into it, unless asked to', async (t) => {
+  const cwd = tempProject();
+  t.after(() => fs.rmSync(cwd, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(cwd, '.next', 'server', 'app'), { recursive: true });
+  fs.writeFileSync(path.join(cwd, '.next', 'BUILD_ID'), 'x');
+  fs.mkdirSync(path.join(cwd, 'app'), { recursive: true });
+  fs.writeFileSync(path.join(cwd, 'app', 'page.tsx'), 'x');
+
+  const top = await executeTool('browse_files', { path: '.', depth: 3 }, cwd);
+  assert.match(top, /\.next\/ {2}\(build output or cache, not expanded\)/);
+  assert.doesNotMatch(top, /BUILD_ID|server\//);
+  assert.match(top, /page\.tsx/);
+  assert.match(await executeTool('browse_files', { path: '.next' }, cwd), /BUILD_ID/);
+  assert.doesNotMatch(await executeTool('browse_files', { path: '.', depth: 3, sort: 'size' }, cwd), /BUILD_ID/);
+});

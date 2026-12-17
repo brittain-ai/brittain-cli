@@ -255,6 +255,14 @@ async function getFileLines(args, cwd) {
   });
 }
 
+// CLI addition: build output and caches. browse_files names these but does not
+// walk into them unless asked to browse one directly — a session showed a
+// depth-3 tree spend ~80 of its lines on a Next.js `.next/` folder, twice.
+const GENERATED_DIRS = new Set([
+  '.next', '.nuxt', '.output', '.turbo', '.svelte-kit', '.parcel-cache', '.cache',
+  '__pycache__', '.pytest_cache', '.venv', 'venv', 'build', 'coverage', 'dist', 'target',
+]);
+
 async function browseFiles(args, cwd) {
   const root = resolveInside(cwd, args.path);
   if (!fs.existsSync(root)) return missingPathError(cwd, args.path, root);
@@ -276,6 +284,7 @@ async function browseFiles(args, cwd) {
       for (const entry of entries) {
         if (entry.name === '.git' || entry.name === 'node_modules') continue;
         const candidate = path.join(dir, entry.name);
+        if (entry.isDirectory() && GENERATED_DIRS.has(entry.name)) continue;
         if (entry.isDirectory() && depth < maxDepth) collect(candidate, depth + 1);
         else if (entry.isFile() && matchesGlob(candidate)) {
           try { files.push({ path: candidate, size: fs.statSync(candidate).size }); } catch {}
@@ -301,8 +310,9 @@ async function browseFiles(args, cwd) {
       const entry = entries[index];
       const last = index === entries.length - 1;
       const child = path.join(dir, entry.name);
-      lines.push(prefix + (last ? '└── ' : '├── ') + entry.name + (entry.isDirectory() ? '/' : ''));
-      if (entry.isDirectory()) tree(child, prefix + (last ? '    ' : '│   '), depth + 1);
+      const generated = entry.isDirectory() && GENERATED_DIRS.has(entry.name);
+      lines.push(prefix + (last ? '└── ' : '├── ') + entry.name + (entry.isDirectory() ? '/' : '') + (generated ? '  (build output or cache, not expanded)' : ''));
+      if (entry.isDirectory() && !generated) tree(child, prefix + (last ? '    ' : '│   '), depth + 1);
       else shownFiles++;
     }
   };

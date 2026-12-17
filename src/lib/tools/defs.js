@@ -31,7 +31,7 @@ const TOOL_DEFS = [
     start: num('First line'),
     end: num('Last line'),
   }, ['path', 'start']),
-  tool('browse_files', 'Browse a project directory as a tree, glob-filtered file list, or largest-files list. Skips .git and node_modules.', {
+  tool('browse_files', 'Browse a project directory as a tree, glob-filtered file list, or largest-files list. Skips .git and node_modules; does not expand build output (.next, dist…) unless browsed directly.', {
     path: str('Directory (default: working directory)'),
     depth: num('1-8 (default 1)'),
     glob: str('e.g. "src/**/*.ts"'),

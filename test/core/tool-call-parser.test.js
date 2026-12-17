@@ -38,3 +38,26 @@ test('fitting to a window keeps the newest messages and says what was dropped', 
   assert.equal(fitted.at(-1), messages.at(-1));
   assert.ok(fitted.length < messages.length);
 });
+
+// CLI addition: the JSON form a session showed a model write as text.
+test('JSON tool calls written as text are recovered', () => {
+  const parsed = parseRawToolCalls('<tool_call>\n{"name": "get_file_lines", "arguments": {"path": "README.md", "start": 10}}\n</tool_call>');
+  assert.deepEqual(parsed.calls, [{ function: { name: 'get_file_lines', arguments: { path: 'README.md', start: 10 } } }]);
+  assert.equal(parsed.cleaned, '');
+
+  // Several blocks, string arguments, the wrapped form, a missing closing tag.
+  const many = parseRawToolCalls('On it. <tool_call>{"name":"read_file","arguments":"{\\"path\\":\\"a.js\\"}"}</tool_call><tool_call>{"function":{"name":"run_command","arguments":{"command":"ls"}}}');
+  assert.deepEqual(many.calls.map((c) => c.function), [
+    { name: 'read_file', arguments: { path: 'a.js' } },
+    { name: 'run_command', arguments: { command: 'ls' } },
+  ]);
+  assert.equal(many.cleaned, 'On it.');
+});
+
+test('prose about <tool_call> tags, or a block that is not a call, is left alone', () => {
+  assert.equal(parseRawToolCalls('Wrap calls in <tool_call> tags.'), null);
+  assert.equal(parseRawToolCalls('<tool_call>{"arguments": {}}</tool_call>'), null);
+  assert.equal(parseRawToolCalls('<tool_call>{"name": "rm -rf /", "arguments": {}}</tool_call>'), null);
+  // One unreadable block means nothing is recovered, not half of it.
+  assert.equal(parseRawToolCalls('<tool_call>{"name":"read_file","arguments":{}}</tool_call><tool_call>{oops</tool_call>'), null);
+});
