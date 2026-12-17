@@ -17,9 +17,10 @@ const { createStyles } = require('../../src/cli/markdown');
 const { createFakeProvider } = require('../helpers/fake-provider');
 const { createTestHost, settingsFor } = require('../helpers/test-host');
 
-// docs/PLAN.md M7, in order, plus /build (a CLI addition: docs/PLAN.md §10).
+// docs/PLAN.md M7, in order, plus the CLI additions /build (docs/PLAN.md §10)
+// and /subagent.
 const PLAN_TABLE = [
-  '/help', '/clear', '/provider [brittain|openai|ollama]', '/model [name]',
+  '/help', '/clear', '/provider [brittain|openai|ollama]', '/model [name]', '/subagent [name|off]',
   '/auto on|off', '/think on|off', '/compact', '/context', '/usage', '/cost', '/ledger',
   '/memory', '/diff', '/commit <msg>', '/build [goal]', '/undo', '/history', '/export [path]', '/tools', '/exit',
 ];
@@ -134,6 +135,25 @@ test('/model fuzzy-matches for the active provider', async (t) => {
   assert.match(out, /qwen3:8b/);
   assert.equal(s.runtime.rt.providers.resolve().model, 'llama3.2:3b');
   assert.match(await s.run('/model zzz'), /No model matches "zzz"/);
+});
+
+test('/subagent sets, picks and clears the subagent model', async (t) => {
+  const s = await setup(t, { picks: ['llama3.2:3b', null] });
+  assert.match(await s.run('/subagent coder'), /Subagent model: qwen3-coder:30b/);
+  assert.equal(s.runtime.rt.config.stored().subagentModel, 'qwen3-coder:30b');
+  // The main model is untouched.
+  assert.equal(s.runtime.rt.providers.resolve().model, 'qwen3:8b');
+  const picked = await s.run('/subagent');
+  assert.match(picked, /Subagent model: qwen3-coder:30b/);
+  assert.match(picked, /Subagent model \(number or name, Enter to keep\):/);
+  assert.equal(s.runtime.rt.config.stored().subagentModel, 'llama3.2:3b');
+  // Enter keeps it.
+  await s.run('/subagent');
+  assert.equal(s.runtime.rt.config.stored().subagentModel, 'llama3.2:3b');
+  assert.match(await s.run('/subagent zzz'), /No model matches "zzz"/);
+  assert.match(await s.run('/subagent off'), /off \(subagents use the main model, qwen3:8b\)/);
+  assert.equal(s.runtime.rt.config.stored().subagentModel, '');
+  assert.match(await s.run('/subagent off'), /already off/);
 });
 
 test('/auto toggles trusted and supervised', async (t) => {
