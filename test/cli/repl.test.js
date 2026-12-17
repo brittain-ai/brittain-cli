@@ -187,3 +187,32 @@ test('input history is saved to repl_history', async (t) => {
   assert.deepEqual(loadHistory(file), ['newest', 'newer', 'oldest']);
   await s.end();
 });
+
+// A command the agent runs used to share the user's terminal. sudo then read
+// the password from /dev/tty while readline read the same keys: the password
+// arrived short and the stolen keys were echoed and queued as the next message.
+test('run_command gets no terminal and no stdin; a password prompt is handed to the person', async (t) => {
+  if (process.platform === 'win32') return t.skip('POSIX sessions and process groups');
+  const command = [
+    'echo "pid=$$ pgid=$(ps -o pgid= -p $$ | tr -d \' \')"',
+    'if read line; then echo stdin-open; else echo stdin-empty; fi',
+    'echo "sudo: a terminal is required to read the password" >&2',
+    'exit 1',
+  ].join('; ');
+  const s = await session(t, {
+    turns: [
+      { toolCalls: [{ name: 'run_command', arguments: { command } }] },
+      { text: 'Please run it yourself.' },
+    ],
+  });
+  s.send('install it', 'y');
+  await s.end();
+  const result = s.fake.chats[1].messages.find((m) => m.role === 'tool')?.content || '';
+  const ids = result.match(/pid=(\d+) pgid=(\d+)/);
+  assert.ok(ids, result);
+  // Its own process group (a new session, so no controlling terminal to read).
+  assert.equal(ids[2], ids[1]);
+  assert.match(result, /stdin-empty/);
+  assert.match(result, /\(exit code 1\)/);
+  assert.match(result, /Ask the user to run it themselves/);
+});

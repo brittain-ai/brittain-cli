@@ -5,7 +5,7 @@
 // Pruned: the command sandbox wrapper (sandboxing is not in v1), run_project_check,
 // and the process-management tools.
 
-const { exec } = require('child_process');
+const { spawn } = require('child_process');
 const { truncate } = require('./files');
 
 // ---------- destructive-command classifier (Tier 2) ----------
@@ -72,34 +72,92 @@ function isDestructiveCommand(command) {
 }
 
 const COMMAND_TIMEOUT_MS = 60_000;
+const MAX_OUTPUT_BYTES = 4_000_000;
+
+// CLI addition: commands run with no terminal. The app's children never had
+// one; in the CLI they inherited the user's, so `sudo` opened /dev/tty and read
+// the password key by key while readline (raw mode, reading the same tty) took
+// some of the keys: the password arrived short, the stolen keys were echoed in
+// clear and sat in the prompt, one Enter from being sent to the model and saved
+// to history. Reported as "the password is cut off after ~6 characters".
+// So a command gets its own session (no controlling terminal) and an empty
+// stdin: a password prompt fails at once instead of competing for keys, and the
+// person runs that command themselves (docs/PLAN.md §1 rule 8).
+// exec() cannot do this — it drops `detached` — hence spawn with a shell.
+function runShell(command, cwd, timeoutMs) {
+  return new Promise((resolve) => {
+    const detached = process.platform !== 'win32';
+    let child;
+    try {
+      child = spawn(String(command), { cwd, shell: true, detached, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+    } catch (error) {
+      resolve({ stdout: '', stderr: error.message, code: null, signal: null, timedOut: false, error });
+      return;
+    }
+    const out = [];
+    const err = [];
+    let bytes = 0;
+    let timedOut = false;
+    let overflow = false;
+    let settled = false;
+    const stop = () => {
+      // Its own process group: stop what it started too, not just the shell.
+      try { if (detached) process.kill(-child.pid, 'SIGTERM'); else child.kill('SIGTERM'); }
+      catch { try { child.kill('SIGTERM'); } catch {} }
+    };
+    const collect = (chunks) => (chunk) => {
+      if (overflow) return;
+      bytes += chunk.length;
+      if (bytes > MAX_OUTPUT_BYTES) { overflow = true; stop(); return; }
+      chunks.push(chunk);
+    };
+    child.stdout.on('data', collect(out));
+    child.stderr.on('data', collect(err));
+    const timer = setTimeout(() => { timedOut = true; stop(); }, timeoutMs);
+    const finish = (code, signal, error) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve({
+        stdout: Buffer.concat(out).toString('utf8'),
+        stderr: Buffer.concat(err).toString('utf8') + (overflow ? `\n(output passed ${MAX_OUTPUT_BYTES / 1_000_000} MB; command stopped)` : ''),
+        code, signal, timedOut, error,
+      });
+    };
+    child.on('error', (error) => finish(null, null, error));
+    child.on('close', (code, signal) => finish(code, signal, null));
+  });
+}
+
+// What a program prints when it wanted a terminal to read a password from.
+const NEEDS_TERMINAL = /a terminal is required to read the password|no tty present|askpass|\/dev\/tty\b.*(?:Device not configured|No such device or address)|(?:Device not configured|No such device or address).*\/dev\/tty\b|could not read (?:Username|Password)|terminal prompts disabled/i;
+const NEEDS_TERMINAL_HINT = '\n(This command asked for a password or a terminal. run_command has neither: never put a password in a command. Ask the user to run it themselves, then continue.)';
+
+function formatOutput(result) {
+  let out = '';
+  if (result.stdout) out += result.stdout;
+  if (result.stderr) out += (out ? '\n--- stderr ---\n' : '') + result.stderr;
+  return out;
+}
 
 async function runCommand(args, cwd) {
-  return new Promise((resolve) => {
-    exec(args.command, { cwd, timeout: COMMAND_TIMEOUT_MS, maxBuffer: 4_000_000 }, (err, stdout, stderr) => {
-      let out = '';
-      if (stdout) out += stdout;
-      if (stderr) out += (out ? '\n--- stderr ---\n' : '') + stderr;
-      if (err && !err.killed) out += `\n(exit code ${err.code ?? 'signal ' + err.signal})`;
-      if (err && err.killed) out += '\n(command timed out after 60s)';
-      resolve(truncate(out || '(no output)'));
-    });
-  });
+  const result = await runShell(args.command, cwd, COMMAND_TIMEOUT_MS);
+  let out = formatOutput(result);
+  if (result.error) out += (out ? '\n' : '') + `Error: ${result.error.message}`;
+  else if (result.timedOut) out += '\n(command timed out after 60s)';
+  else if (result.code !== 0) out += `\n(exit code ${result.code ?? 'signal ' + result.signal})`;
+  if (NEEDS_TERMINAL.test(out)) out += NEEDS_TERMINAL_HINT;
+  return truncate(out || '(no output)');
 }
 
 // CLI addition (/build): the same shell, but the exit status comes back as a
 // number instead of a line appended to the output, so a task's Check is judged
 // by what the process did, not by parsing text a program could print itself.
-function runCommandStatus(command, cwd, timeoutMs = 120_000) {
-  return new Promise((resolve) => {
-    exec(command, { cwd, timeout: timeoutMs, maxBuffer: 4_000_000 }, (err, stdout, stderr) => {
-      let out = '';
-      if (stdout) out += stdout;
-      if (stderr) out += (out ? '\n--- stderr ---\n' : '') + stderr;
-      const timedOut = !!(err && err.killed);
-      const code = err ? (typeof err.code === 'number' ? err.code : 1) : 0;
-      resolve({ ok: !err, code, timedOut, output: truncate(out || '(no output)') });
-    });
-  });
+async function runCommandStatus(command, cwd, timeoutMs = 120_000) {
+  const result = await runShell(command, cwd, timeoutMs);
+  const ok = !result.error && !result.timedOut && result.code === 0;
+  const code = ok ? 0 : (typeof result.code === 'number' && result.code !== 0 ? result.code : 1);
+  return { ok, code, timedOut: result.timedOut, output: truncate(formatOutput(result) || '(no output)') };
 }
 
 module.exports = {
