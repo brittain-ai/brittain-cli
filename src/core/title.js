@@ -48,6 +48,9 @@ function createTitles(rt) {
       priced: spend.priced && cost !== null,
     };
     rt.sink.emit('stream:cost', {
+      // CLI addition: marked so the terminal can show it beside the turn's
+      // cost; it used to replace it in the end-of-turn line.
+      source: 'title',
       text: `Title: ${describeTurnCost({ cost, promptTokens, evalTokens })}`,
       cost,
       promptTokens,
