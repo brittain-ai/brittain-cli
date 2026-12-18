@@ -190,3 +190,19 @@ test('endTurn reports the elapsed time when given', () => {
   renderer.endTurn({ promptTokens: 10, evalTokens: 2, seconds: 75 });
   assert.equal(out.text(), '  1m 15s · 10 in · 2 out\n');
 });
+
+// CLI addition: the chat-naming call finishes after the first reply. Its cost
+// used to replace the turn's, so the line read "Title: free".
+test('the chat-naming cost sits beside the turn cost instead of replacing it', () => {
+  const out = sink();
+  const renderer = createRenderer({ out, color: false, live: false });
+  renderer.handle('stream:cost', { text: '$0.00420 · 24,033 in · 484 out', cost: 0.0042, sessionText: '' });
+  renderer.handle('stream:cost', { source: 'title', text: 'Title: free · 300 in · 8 out', cost: 0, sessionText: '' });
+  renderer.endTurn({ promptTokens: 24033, evalTokens: 484, seconds: 26 });
+  assert.match(out.text(), /24,033 in · 484 out · \$0\.00420 · title free\n$/);
+
+  // The next turn has no naming call, so nothing about the title is carried over.
+  renderer.handle('stream:cost', { text: 'free · 25,000 in · 90 out', cost: 0, sessionText: '' });
+  renderer.endTurn({ promptTokens: 25000, evalTokens: 90 });
+  assert.match(out.text().split('\n').filter(Boolean).at(-1), /^ {2}25,000 in · 90 out · free$/);
+});

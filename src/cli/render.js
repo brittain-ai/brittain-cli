@@ -42,7 +42,7 @@ function createRenderer({ out, color = false, live = false, columns = () => 80, 
   let thinking = '';
   let thinkingRows = 0;    // rows the live reasoning stream occupies
   let thinkingCol = 0;
-  const turn = { tokPerSec: 0, costText: '', sessionCostText: '' };
+  const turn = { tokPerSec: 0, costText: '', titleCostText: '', sessionCostText: '' };
   const status = { contextTokens: 0, contextLength: 0 };
 
   // ---------- spinner (live only) ----------
@@ -223,10 +223,16 @@ function createRenderer({ out, color = false, live = false, columns = () => 80, 
           turn.tokPerSec = payload.tokPerSec;
         }
         break;
-      case 'stream:cost':
-        turn.costText = payload?.cost === null || payload?.cost === undefined ? '' : String(payload.text || '').split(' · ')[0];
+      case 'stream:cost': {
+        // The turn's cost, or the chat-naming call's after the first reply.
+        // Each keeps its own slot: the naming call finishes last, and taking
+        // its cost as the turn's showed "Title: free" in place of the reply's.
+        const amount = payload?.cost === null || payload?.cost === undefined ? '' : String(payload.text || '').split(' · ')[0];
+        if (payload?.source === 'title') turn.titleCostText = amount ? `title ${amount.replace(/^Title:\s*/, '')}` : '';
+        else turn.costText = amount;
         turn.sessionCostText = payload?.sessionText || '';
         break;
+      }
       case 'stream:done':
         flush();
         stopSpinner();
@@ -246,9 +252,11 @@ function createRenderer({ out, color = false, live = false, columns = () => 80, 
     if (promptTokens || evalTokens) parts.push(`${promptTokens.toLocaleString()} in · ${evalTokens.toLocaleString()} out`);
     if (turn.tokPerSec) parts.push(`${turn.tokPerSec.toFixed(1)} tok/s`);
     if (turn.costText) parts.push(turn.costText);
+    if (turn.titleCostText) parts.push(turn.titleCostText);
     if (parts.length) line(style.dim(`  ${parts.join(' · ')}`));
     turn.tokPerSec = 0;
     turn.costText = '';
+    turn.titleCostText = '';
   }
 
   function contextPercent() {
